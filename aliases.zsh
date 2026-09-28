@@ -79,7 +79,7 @@ alias kgcmy="kubectl get configmaps -o yaml"
 alias kgsecy="kubectl get secrets -o yaml"
 alias kgwl="kubectl get deployments.apps,daemonsets.apps,statefulsets.apps,cronjobs.batch"
 alias kgnot="kubectl get nodes -L node.kubernetes.io/instance-type,scheduling.cast.ai/node-template"
-alias kdbg="kubectl debug -it --image=ghcr.io/nicolaka/netshoot:latest --env ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE=\"fg=#505050\""
+alias kdbg="kubectl debug -it --profile=sysadmin --image=ghcr.io/nicolaka/netshoot:latest --env ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE=\"fg=#505050\""
 alias kaliases="alias | egrep --color=none '^k'"
 # k8s stuff end
 

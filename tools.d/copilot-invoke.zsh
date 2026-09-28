@@ -18,7 +18,7 @@ AGENT_MAX_PROMPT_CHARS="${AGENT_MAX_PROMPT_CHARS:-2000}"
     fi
 
     # Session counter
-    mkdir -p "$(basename "$AGENT_COUNTER_FILE")"
+    mkdir -p "$(dirname "$AGENT_COUNTER_FILE")"
     if (( new_session )); then
         echo 0 > "$AGENT_COUNTER_FILE"
     else
@@ -31,9 +31,9 @@ AGENT_MAX_PROMPT_CHARS="${AGENT_MAX_PROMPT_CHARS:-2000}"
     fi
 
     if (( new_session )); then
-        copilot -p "$prompt"
+        copilot --allow-all-tools -p "$prompt"
     else
-        copilot --continue -p "$prompt"
+        copilot --allow-all-tools --continue -p "$prompt"
     fi
 }
 alias @='copilot-invoke'
