@@ -1,19 +1,75 @@
 #!/usr/bin/env bash
+# Wrapper around `aws` that caches short-lived credential output.
+# Safety: atomic cache writes (temp file + rename), mkdir-based lock so
+# concurrent callers share one fetch, and cheap validation of cached data
+# (corrupt/truncated cache is discarded and refetched).
 set -o pipefail
-CACHE_FILE="${HOME}/.kube/cache/aws-${AWS_PROFILE}${AWS_EKS_CLUSTER}.cache"
+umask 077
+
+CACHE_DIR="${HOME}/.kube/cache"
+CACHE_FILE="${CACHE_DIR}/aws-${AWS_PROFILE}${AWS_EKS_CLUSTER}.cache"
+LOCK_DIR="${CACHE_FILE}.lock"
 MAXTIME=800
-if [ -f $CACHE_FILE ]; then
-    TS_DB=$(stat -t "%s" ${CACHE_FILE} | cut -d' ' -f10 | tr -d '"')
-    AGE=$(( `date +%s` - $TS_DB ))
-    if [[ $AGE -le $MAXTIME ]]; then
-        cat ${CACHE_FILE}
-    else
-        if output=$(aws "$@"); then
-            echo "${output}" | tee "$CACHE_FILE"
+LOCK_POLLS=300    # x 0.1s = 30s max wait for another process's fetch
+LOCK_STALE=120    # seconds before a lock is considered abandoned
+
+mkdir -p "$CACHE_DIR"
+
+HAVE_LOCK=0
+TMP_FILE=""
+cleanup() {
+    [[ -n $TMP_FILE ]] && rm -f "$TMP_FILE"
+    (( HAVE_LOCK )) && rmdir "$LOCK_DIR" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+mtime_of() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
+
+# Looks like a complete JSON object: starts with {, ends with }, braces balance.
+looks_valid() {
+    local d=$1 o c
+    [[ $d == "{"*"}" ]] || return 1
+    o=${d//[!\{]/}; c=${d//[!\}]/}
+    (( ${#o} == ${#c} ))
+}
+
+# Print cache and return 0 if fresh and well-formed. Discard it if corrupt.
+serve_cache() {
+    [[ -f $CACHE_FILE ]] || return 1
+    local mt age data
+    mt=$(mtime_of "$CACHE_FILE") || return 1
+    age=$(( $(date +%s) - mt ))
+    (( age >= 0 && age <= MAXTIME )) || return 1
+    data=$(<"$CACHE_FILE") || return 1
+    if looks_valid "$data"; then
+        printf '%s\n' "$data"
+        return 0
+    fi
+    rm -f "$CACHE_FILE"
+    return 1
+}
+
+if ! serve_cache; then
+    for (( i = 0; i < LOCK_POLLS; i++ )); do
+        if mkdir "$LOCK_DIR" 2>/dev/null; then
+            HAVE_LOCK=1
+            break
         fi
+        lmt=$(mtime_of "$LOCK_DIR") && (( $(date +%s) - lmt > LOCK_STALE )) && rmdir "$LOCK_DIR" 2>/dev/null
+        # Another process may have finished the fetch while we waited
+        serve_cache && exit 0
+        sleep 0.1
+    done
+    # Re-check now that we hold the lock (if we timed out we fetch unlocked;
+    # the atomic write below still keeps the cache file safe)
+    serve_cache && exit 0
+
+    output=$(aws "$@") || exit $?
+    if looks_valid "$output"; then
+        TMP_FILE=$(mktemp "${CACHE_FILE}.XXXXXX") || { printf '%s\n' "$output"; exit 0; }
+        printf '%s\n' "$output" > "$TMP_FILE" && mv -f "$TMP_FILE" "$CACHE_FILE" && TMP_FILE=""
     fi
-else
-    if output=$(aws "$@"); then
-        echo "${output}" | tee "$CACHE_FILE"
-    fi
+    printf '%s\n' "$output"
 fi
